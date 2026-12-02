@@ -1,0 +1,17 @@
+{
+  "name": "Marca",
+  "short_name": "Marca",
+  "description": "Cada sesión del gym, con pesos, reps, la foto del plan y el tiempo, para ver cómo progreso.",
+  "lang": "es-AR",
+  "start_url": "./#hoy",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0d0f12",
+  "theme_color": "#0d0f12",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
