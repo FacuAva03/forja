@@ -29,12 +29,9 @@ jobs:
       - name: Revisar el manifest
         run: node -e "JSON.parse(require('fs').readFileSync('manifest.webmanifest','utf8'))"
 
-  publicar:
+  armar:
     needs: revisar
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - name: Armar la carpeta a publicar
@@ -45,5 +42,15 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _sitio
+
+  # Va en un trabajo aparte: si se despliega en el mismo trabajo que sube el paquete,
+  # a veces GitHub todavía no lo encuentra ("No artifacts named github-pages").
+  publicar:
+    needs: armar
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
       - id: deploy
         uses: actions/deploy-pages@v4
