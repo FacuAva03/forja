@@ -1003,7 +1003,12 @@ function errorLogin(err) {
   el.textContent = c.includes('invalid-credential') || c.includes('wrong-password') || c.includes('user-not-found') ? 'Email o contraseña incorrectos.'
     : c.includes('too-many-requests') ? 'Demasiados intentos. Probá en unos minutos.'
     : c.includes('admin-restricted') || c.includes('operation-not-allowed') ? 'El registro está cerrado.'
-    : 'No se pudo entrar. Revisá la conexión.';
+    : c.includes('weak-password') || c.includes('password-does-not-meet') ? 'La contraseña tiene que tener al menos 6 caracteres (mejor 16 o más, del gestor).'
+    : c.includes('email-already-in-use') ? 'Ya hay una cuenta con ese email: tocá Entrar.'
+    : c.includes('invalid-email') || c.includes('missing-email') ? 'El email no es válido.'
+    : c.includes('missing-password') ? 'Escribí la contraseña.'
+    : c.includes('network-request-failed') ? 'No se pudo entrar. Revisá la conexión.'
+    : `No se pudo entrar (${c || err?.message || 'error desconocido'}).`;
   el.hidden = false;
 }
 
@@ -1204,6 +1209,9 @@ vista.addEventListener('click', async ev => {
     case 'recuperar': {
       const f = $('#form-login');
       const email = f.email.value.trim();
+      // Estos botones no envían el formulario, así que el navegador no valida los campos: se valida acá.
+      if (!f.email.checkValidity() || !email) { errorLogin({ code: 'invalid-email' }); break; }
+      if (acc === 'registro' && f.clave.value.length < 6) { errorLogin({ code: 'weak-password' }); break; }
       try {
         if (acc === 'registro') await store.registrarse(email, f.clave.value);
         else { await store.recuperar(email); avisar('Te mandamos un email para cambiar la contraseña.'); }
