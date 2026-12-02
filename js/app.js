@@ -1,4 +1,4 @@
-// Marca: cargar cada sesión del gym (pesos y reps, o la foto del plan y el tiempo) y ver cómo progreso.
+// Forja: cargar cada sesión del gym (pesos y reps, o la foto del plan y el tiempo) y ver cómo progreso.
 import * as store from './store.js';
 import { TIPOS, PRUEBAS, MARGENES, DIAS_SEMANA } from './datos.js';
 import { MAX_FOTO } from './sanear.js';
@@ -13,7 +13,7 @@ const vista = $('#vista');
 const tabbar = $('#tabbar');
 const hoja = $('#hoja');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const CLAVE_BORRADOR = store.modoDemo ? 'marca:borrador-demo' : 'marca:borrador';
+const CLAVE_BORRADOR = store.modoDemo ? 'forja:borrador-demo' : 'forja:borrador';
 
 let datos = store.leer();
 let ruta = 'hoy';
@@ -140,7 +140,7 @@ function vistaHoy() {
   const pendiente = borrador?.tocado;
   return `
     <header class="cabeza">
-      <div><h1>Marca</h1><p class="sub">${esc(C.fechaCorta(hoy))}</p></div>
+      <div><h1>Forja</h1><p class="sub">${esc(C.fechaCorta(hoy))}</p></div>
       ${datos.usuario?.demo ? '<span class="etq">Demo</span>' : ''}
     </header>
     ${pendiente ? `<section class="aviso-borrador">
@@ -982,7 +982,7 @@ function vistaAjustes() {
 // ---------- Login ----------
 function vistaLogin() {
   return `<section class="login">
-    <h1>Marca</h1>
+    <h1>Forja</h1>
     <p class="sub">Tu progreso en el gym, en la compu y en el celu.</p>
     <form id="form-login" class="form">
       <label>Email<input type="email" name="email" autocomplete="username" required></label>
@@ -1196,7 +1196,7 @@ vista.addEventListener('click', async ev => {
     case 'exportar-fotos': {
       avisar('Armando el respaldo…');
       const archivo = await store.exportar(acc === 'exportar-fotos');
-      descargar(`marca-respaldo-${C.hoyISO()}.json`, JSON.stringify(archivo));
+      descargar(`forja-respaldo-${C.hoyISO()}.json`, JSON.stringify(archivo));
       break;
     }
     case 'reiniciar': if (confirm('¿Borrar todas las sesiones y fotos guardadas en este navegador?')) store.reiniciarLocal(); break;

@@ -1,4 +1,4 @@
-# Marca
+# Forja
 
 Seguimiento del gym en forma de PWA (se instala en el celular y funciona sin conexión): cada sesión con sus
 pesos y reps, o con la foto del plan del día y el tiempo en que lo hice, para ver cómo progreso.
@@ -46,7 +46,7 @@ navegador; las fotos, en IndexedDB). `?demo` abre 8 semanas de datos de ejemplo 
 
 ## Sincronizar compu y celu (Firebase)
 
-1. En [Firebase](https://console.firebase.google.com) crear un proyecto **marca** (sin Analytics).
+1. En [Firebase](https://console.firebase.google.com) crear un proyecto **forja** (sin Analytics).
 2. **Authentication → Método de acceso → Correo/contraseña.**
 3. **Firestore Database** en modo producción, región `southamerica-east1`.
 4. **Configuración del proyecto → Tus apps → Web** y pegar el bloque `firebaseConfig` en `config.js`
@@ -63,4 +63,4 @@ cuando se abren, así el historial no descarga todas las imágenes.
 ## Publicar (GitHub Pages)
 
 El workflow `.github/workflows/publicar.yml` revisa la sintaxis y publica en cada push a `main`. Cuando cambien
-archivos, subir la versión de la caché en `sw.js` (`marca-v1` → `marca-v2`).
+archivos, subir la versión de la caché en `sw.js` (`forja-v1` → `forja-v2`).

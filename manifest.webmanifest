@@ -1,6 +1,6 @@
 {
-  "name": "Marca",
-  "short_name": "Marca",
+  "name": "Forja",
+  "short_name": "Forja",
   "description": "Cada sesión del gym, con pesos, reps, la foto del plan y el tiempo, para ver cómo progreso.",
   "lang": "es-AR",
   "start_url": "./#hoy",

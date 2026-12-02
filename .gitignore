@@ -1,4 +1,5 @@
 # Respaldos con datos personales: nunca al repositorio
+forja-respaldo-*.json
 marca-respaldo-*.json
 
 # Informe de auditoría: describe cómo atacar la app

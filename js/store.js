@@ -10,8 +10,12 @@ const SDK = 'https://www.gstatic.com/firebasejs/11.0.2';
 // ?demo abre la app con datos de ejemplo, guardados aparte y sin tocar la nube.
 export const modoDemo = new URLSearchParams(location.search).has('demo');
 export const modoNube = !modoDemo && Boolean(firebaseConfig?.apiKey);
-const CLAVE_LOCAL = modoDemo ? 'marca:demo' : 'marca:datos';
-const BASE_FOTOS = modoDemo ? 'marca-fotos-demo' : 'marca-fotos';
+const CLAVE_LOCAL = modoDemo ? 'forja:demo' : 'forja:datos';
+const BASE_FOTOS = modoDemo ? 'forja-fotos-demo' : 'forja-fotos';
+// La app se llamaba Marca: si quedaron datos con la clave vieja, se pasan a la nueva una sola vez.
+if (!modoDemo && !localStorage.getItem(CLAVE_LOCAL) && localStorage.getItem('marca:datos')) {
+  localStorage.setItem(CLAVE_LOCAL, localStorage.getItem('marca:datos'));
+}
 
 let estado = { listo: false, usuario: null, plan: sanearPlan(PLAN_BASE), perfil: sanearPerfil(null), sesiones: [] };
 const oyentes = new Set();
@@ -220,7 +224,7 @@ export function reiniciarLocal() {
 }
 
 export async function exportar(conFotos) {
-  const salida = { formato: 'marca', version: 1, exportado: new Date().toISOString(), plan: estado.plan, perfil: estado.perfil, sesiones: estado.sesiones };
+  const salida = { formato: 'forja', version: 1, exportado: new Date().toISOString(), plan: estado.plan, perfil: estado.perfil, sesiones: estado.sesiones };
   if (conFotos) {
     salida.fotos = {};
     for (const s of estado.sesiones.filter(x => x.crono?.foto)) {
@@ -233,8 +237,8 @@ export async function exportar(conFotos) {
 
 // Combina por id: reimportar no duplica.
 export async function importar(archivo) {
-  if (archivo?.formato !== 'marca' || !Array.isArray(archivo.sesiones)) {
-    throw new Error('El archivo no es un respaldo de Marca.');
+  if (!['forja', 'marca'].includes(archivo?.formato) || !Array.isArray(archivo.sesiones)) {
+    throw new Error('El archivo no es un respaldo de Forja.');
   }
   const sesiones = sanearSesiones(archivo.sesiones).map(limpiar);
   if (sesiones.length) await seguro(backend.guardarVarias(sesiones));
