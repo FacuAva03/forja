@@ -150,7 +150,6 @@ async function crearNube() {
 
   return {
     entrar: (email, clave) => auth.signInWithEmailAndPassword(sesion, email, clave),
-    registrarse: (email, clave) => auth.createUserWithEmailAndPassword(sesion, email, clave),
     recuperar: email => auth.sendPasswordResetEmail(sesion, email),
     salir: () => auth.signOut(sesion),
     guardarSesion({ id, ...resto }) { return fs.setDoc(fs.doc(coleccion('sesiones'), id), resto); },
@@ -183,7 +182,6 @@ export async function iniciar() {
 }
 
 export const entrar = (email, clave) => backend.entrar(email, clave);
-export const registrarse = (email, clave) => backend.registrarse(email, clave);
 export const recuperar = email => backend.recuperar(email);
 export const salir = () => seguro(backend.salir());
 

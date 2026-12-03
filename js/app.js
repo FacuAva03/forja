@@ -989,7 +989,6 @@ function vistaLogin() {
       <label>Contraseña<input type="password" name="clave" autocomplete="current-password" required minlength="6"></label>
       <button class="btn grande" type="submit">Entrar</button>
       <div class="fila">
-        <button class="btn chico fantasma" type="button" data-acc="registro">Crear cuenta</button>
         <button class="btn chico fantasma" type="button" data-acc="recuperar">Olvidé la contraseña</button>
       </div>
       <p class="error" id="error-login" hidden></p>
@@ -1002,9 +1001,6 @@ function errorLogin(err) {
   const c = err?.code || '';
   el.textContent = c.includes('invalid-credential') || c.includes('wrong-password') || c.includes('user-not-found') ? 'Email o contraseña incorrectos.'
     : c.includes('too-many-requests') ? 'Demasiados intentos. Probá en unos minutos.'
-    : c.includes('admin-restricted') || c.includes('operation-not-allowed') ? 'El registro está cerrado.'
-    : c.includes('weak-password') || c.includes('password-does-not-meet') ? 'La contraseña tiene que tener al menos 6 caracteres (mejor 16 o más, del gestor).'
-    : c.includes('email-already-in-use') ? 'Ya hay una cuenta con ese email: tocá Entrar.'
     : c.includes('invalid-email') || c.includes('missing-email') ? 'El email no es válido.'
     : c.includes('missing-password') ? 'Escribí la contraseña.'
     : c.includes('network-request-failed') ? 'No se pudo entrar. Revisá la conexión.'
@@ -1205,16 +1201,14 @@ vista.addEventListener('click', async ev => {
       break;
     }
     case 'reiniciar': if (confirm('¿Borrar todas las sesiones y fotos guardadas en este navegador?')) store.reiniciarLocal(); break;
-    case 'registro':
     case 'recuperar': {
       const f = $('#form-login');
       const email = f.email.value.trim();
-      // Estos botones no envían el formulario, así que el navegador no valida los campos: se valida acá.
+      // Este botón no envía el formulario, así que el navegador no valida el email: se valida acá.
       if (!f.email.checkValidity() || !email) { errorLogin({ code: 'invalid-email' }); break; }
-      if (acc === 'registro' && f.clave.value.length < 6) { errorLogin({ code: 'weak-password' }); break; }
       try {
-        if (acc === 'registro') await store.registrarse(email, f.clave.value);
-        else { await store.recuperar(email); avisar('Te mandamos un email para cambiar la contraseña.'); }
+        await store.recuperar(email);
+        avisar('Te mandamos un email para cambiar la contraseña.');
       } catch (err) { errorLogin(err); }
       break;
     }
