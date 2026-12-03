@@ -10,9 +10,19 @@ pesos y reps, o con la foto del plan del día y el tiempo en que lo hice, para v
 - **Plan:** la semana arriba y abajo solo el día elegido (arranca en el de hoy; tocando la semana se ve otro). Cada día con sus ejercicios (series × reps y margen: RIR 2 o al fallo) y
   una nota. *Editar* cambia nombre, día de la semana, tipo, nota y ejercicios (agregar, quitar, ordenar con ↑↓).
   Abajo, las series por músculo que pide el plan. *Empezar* abre la sesión de ese día.
-- **Cargar una sesión:** cada ejercicio muestra lo que dice el plan (series × reps), lo que hiciste la última
-  vez y un consejo de doble progresión ("subí el peso" cuando llegaste al máximo del rango en todas las series).
-  Los pesos arrancan con los de la última vez: en el gym solo hay que escribir las reps.
+- **Cargar una sesión:**
+  - Primero aparece la lista del día con el avance de cada ejercicio (2/3, ✓).
+  - Tocás uno y se abre solo ese, con el plan (series × reps), lo que hiciste la última vez y el aviso
+    "toca subir el peso" cuando llegaste al máximo del rango en todas las series. *Siguiente* pasa al próximo.
+  - Fecha, día, título y tipo quedan plegados en una línea, y lo mismo *Cómo fue* (energía, minutos y notas).
+  - Los pesos arrancan con los de la última vez, así en el gym solo hay que escribir las reps. Cambiar un peso
+    lo copia a las series de abajo que tenían el mismo.
+- **Agarres en la misma serie** (ej.: jalón al pecho abierto → neutro → supino):
+  - Se definen en el plan, o en *Agarres y opciones* del ejercicio, y la próxima vez se acuerdan solos.
+  - Cada serie tiene una fila por agarre, con su peso y sus reps.
+  - Cada agarre se guarda como su propio ejercicio, "Jalón al pecho · abierto", con `grupo: "Jalón al pecho"`.
+    Así Progreso y Rangos siguen cada agarre por separado.
+  - En las series por músculo, cada serie con todos sus agarres cuenta una vez.
   Lo que se va cargando se guarda como borrador: si se cierra la app, aparece *Sesión sin guardar → Seguir*.
 - **Por tiempo:** foto del plan (del pizarrón o de la galería), nombre del entrenamiento, tiempo, o time cap +
   reps hechas si no se terminó. Con el mismo nombre, la app compara cada intento y marca el mejor.

@@ -1,7 +1,7 @@
 // Forja: cargar cada sesión del gym (pesos y reps, o la foto del plan y el tiempo) y ver cómo progreso.
 import * as store from './store.js';
 import { TIPOS, PRUEBAS, MARGENES, DIAS_SEMANA } from './datos.js';
-import { MAX_FOTO } from './sanear.js';
+import { MAX_FOTO, sanearAgarres } from './sanear.js';
 import * as C from './calculos.js';
 import * as G from './grafico.js';
 import * as R from './rangos.js';
@@ -25,6 +25,8 @@ let metrica = 'peso';
 let busqueda = '';
 let rangoElegido = null;       // clave del ejercicio marcado en Rangos
 let musculoElegido = null;
+let ejAbierto = null;          // ejercicio abierto en el editor de sesión (null = la lista del día)
+let datosAbiertos = false;     // fecha, día, título y tipo de la sesión, plegados por defecto
 
 // ---------- Utilidades ----------
 let tAviso = 0;
@@ -87,6 +89,7 @@ function verFoto(data, titulo) {
 // ---------- Borrador: la sesión que se está cargando no se pierde si se cierra la app ----------
 let borrador = null;
 try { borrador = JSON.parse(localStorage.getItem(CLAVE_BORRADOR)); } catch { borrador = null; }
+borrador?.ejercicios?.forEach(e => { e.agarres ||= []; });
 // tocar = false cuando solo se abre una sesión para mirarla: así no aparece como "sin guardar".
 function guardarBorrador(tocar = true) {
   if (borrador && tocar) borrador.tocado = true;
@@ -102,10 +105,116 @@ function guardarBorrador(tocar = true) {
 const planDia = id => datos.plan.dias.find(d => d.id === id);
 const planEjercicio = (s, nombre) => planDia(s.dia)?.ejercicios.find(e => C.normal(e.nombre) === C.normal(nombre));
 
-function ejercicioNuevo(nombre, planEj) {
+// Agarres: en el editor, un ejercicio con agarres tiene rondas (series) y cada ronda una parte por agarre.
+// Al guardar, cada agarre pasa a ser su propio ejercicio ("Jalón al pecho · abierto") con `grupo`.
+const cap = t => String(t).charAt(0).toUpperCase() + String(t).slice(1);
+const nombreAgarre = (nombre, agarre) => `${nombre}${C.SEP_AGARRE}${agarre.toLowerCase()}`;
+const conReps = x => x && x.reps !== '' && x.reps !== null && Number(x.reps) > 0;
+const rondaHecha = x => (x.partes ? x.partes.every(conReps) : conReps(x));
+const tieneReps = e => e.series.some(x => (x.partes ? x.partes.some(conReps) : conReps(x)));
+
+function ejercicioNuevo(nombre, planEj, agarres = planEj?.agarres || []) {
+  if (agarres.length) {
+    const pesos = agarres.map(a => C.ultimaVez(datos.sesiones, nombreAgarre(nombre, a), null)?.pesoMax ?? '');
+    const n = planEj?.series || 3;
+    return { nombre, agarres: [...agarres], series: Array.from({ length: n }, () => ({ partes: pesos.map(peso => ({ peso, reps: '' })) })) };
+  }
   const ultima = nombre ? C.ultimaVez(datos.sesiones, nombre, null) : null;
   const n = planEj?.series || ultima?.series.length || 3;
-  return { nombre, series: Array.from({ length: n }, () => ({ peso: ultima?.pesoMax ?? '', reps: '' })) };
+  return { nombre, agarres: [], series: Array.from({ length: n }, () => ({ peso: ultima?.pesoMax ?? '', reps: '' })) };
+}
+
+// Ejercicios guardados -> editor: junta los agarres de un mismo grupo en rondas.
+function aEditor(ejercicios) {
+  const salida = [];
+  const grupos = new Map();
+  for (const e of ejercicios) {
+    if (!e.grupo) { salida.push({ nombre: e.nombre, agarres: [], series: e.series.map(x => ({ peso: x.peso || '', reps: x.reps })) }); continue; }
+    const k = C.normal(e.grupo);
+    let g = grupos.get(k);
+    if (!g) { g = { nombre: e.grupo, agarres: [], porAgarre: [] }; grupos.set(k, g); salida.push(g); }
+    const prefijo = e.grupo + C.SEP_AGARRE;
+    g.agarres.push(e.nombre.startsWith(prefijo) ? e.nombre.slice(prefijo.length) : e.nombre);
+    g.porAgarre.push(e.series);
+  }
+  for (const g of grupos.values()) {
+    const n = Math.max(...g.porAgarre.map(x => x.length));
+    g.series = Array.from({ length: n }, (_, j) => ({ partes: g.porAgarre.map(x => (x[j] ? { peso: x[j].peso || '', reps: x[j].reps } : { peso: '', reps: '' })) }));
+    delete g.porAgarre;
+  }
+  return salida;
+}
+
+// Editor -> ejercicios guardados. En una ronda, un agarre sin peso usa el peso del agarre de arriba.
+function deEditor(ejercicios) {
+  const serie = x => ({ peso: Number(x.peso) || 0, reps: Number(x.reps) });
+  return ejercicios.flatMap(e => {
+    const nombre = e.nombre.trim();
+    if (!nombre) return [];
+    if (!e.agarres?.length) return [{ nombre, series: e.series.filter(conReps).map(serie) }];
+    const rondas = e.series.map(r => {
+      let anterior = '';
+      return r.partes.map(x => {
+        const peso = x.peso === '' || x.peso === null ? anterior : x.peso;
+        anterior = peso;
+        return { peso, reps: x.reps };
+      });
+    });
+    return e.agarres.map((a, k) => ({ nombre: nombreAgarre(nombre, a), grupo: nombre, series: rondas.map(r => r[k]).filter(conReps).map(serie) }));
+  }).filter(e => e.series.length);
+}
+
+// Pasar un ejercicio a agarres, quitárselos o cambiar cuántos son, sin perder lo cargado.
+function cambiarAgarres(e, agarres) {
+  const antes = e.agarres.length;
+  if (!agarres.length) {
+    if (antes) e.series = e.series.map(r => ({ ...r.partes[0] }));
+  } else if (!antes) {
+    e.series = e.series.map(x => ({ partes: agarres.map((_, k) => ({ peso: x.peso, reps: k ? '' : x.reps })) }));
+  } else {
+    e.series = e.series.map(r => ({ partes: agarres.map((_, k) => r.partes[k] || { peso: r.partes.at(-1)?.peso ?? '', reps: '' }) }));
+  }
+  e.agarres = agarres;
+}
+
+// Agarres que se usaron la última vez que se hizo este ejercicio (ninguno si esa vez fue sin agarres).
+function agarresPrevios(nombre) {
+  const k = C.normal(nombre);
+  for (const s of datos.sesiones) {
+    const partes = s.ejercicios.filter(x => x.grupo && C.normal(x.grupo) === k);
+    if (partes.length) return aEditor(partes)[0].agarres;
+    if (s.ejercicios.some(x => !x.grupo && C.normal(x.nombre) === k)) return [];
+  }
+  return [];
+}
+
+// Un ejercicio del plan: con sus agarres o, si el plan no tiene, con los de la última vez.
+const desdePlan = e => ejercicioNuevo(e.nombre, e, e.agarres?.length ? e.agarres : agarresPrevios(e.nombre));
+
+// "30/11: 52,5×11 · 52,5×11" o, con agarres, "30/11: 45 kg · 10/8/6 · 10/7/6".
+function ultimaTexto(e, excepto) {
+  if (!e.nombre.trim()) return '';
+  if (!e.agarres.length) {
+    const u = C.ultimaVez(datos.sesiones, e.nombre, excepto);
+    return u ? `${C.fechaMini(u.fecha)}: ${C.seriesTexto(u.series)}` : 'Primera vez';
+  }
+  const k = C.normal(e.nombre);
+  for (const s of datos.sesiones) {
+    if (s.id === excepto) continue;
+    const partes = s.ejercicios.filter(x => x.grupo && C.normal(x.grupo) === k);
+    if (!partes.length) continue;
+    const rondas = aEditor(partes)[0].series;
+    const peso = rondas[0]?.partes.find(x => x.peso)?.peso;
+    return `${C.fechaMini(s.fecha)}: ${peso ? `${C.num(peso)} kg · ` : ''}${rondas.map(r => r.partes.map(x => x.reps || '–').join('/')).join(' · ')}`;
+  }
+  return 'Primera vez';
+}
+
+// Solo se avisa cuando toca subir el peso (doble progresión): en todos los agarres, si los hay.
+function tocaSubir(e, planEj, excepto) {
+  if (!planEj || !e.nombre.trim()) return false;
+  const nombres = e.agarres.length ? e.agarres.map(a => nombreAgarre(e.nombre, a)) : [e.nombre];
+  return nombres.every(n => C.consejo(C.ultimaVez(datos.sesiones, n, excepto), planEj)?.tipo === 'subir');
 }
 
 function sesionNueva({ dia = null, tipo = null, crono = false } = {}) {
@@ -114,7 +223,7 @@ function sesionNueva({ dia = null, tipo = null, crono = false } = {}) {
     id: store.nuevoId(), nueva: true, fecha: C.hoyISO(),
     tipo: d?.tipo || tipo || 'rendimiento', dia: d?.id || null, titulo: d?.nombre || (tipo ? TIPOS[tipo].nombre : ''),
     minutos: null, energia: null, nota: '',
-    ejercicios: (d?.ejercicios || []).map(e => ejercicioNuevo(e.nombre, e)),
+    ejercicios: (d?.ejercicios || []).map(desdePlan),
     crono: crono || (d && !d.ejercicios.length) ? { nombre: '', tiempo: null, termino: true, reps: null, cap: null, foto: false } : null,
     marcas: [],
   };
@@ -185,7 +294,7 @@ function vistaHoy() {
 
 function resumenSesion(s) {
   const partes = [];
-  if (s.ejercicios.length) partes.push(`${s.ejercicios.length} ejercicios · ${s.ejercicios.reduce((t, e) => t + e.series.length, 0)} series`);
+  if (s.ejercicios.length) partes.push(`${C.seriesPorEjercicio(s).length} ejercicios · ${C.seriesDeSesion(s)} series`);
   if (s.crono?.tiempo) partes.push(`${s.crono.termino ? '' : 'cap '}${C.tiempoTexto(s.crono.tiempo)}${s.crono.nombre ? ` · ${s.crono.nombre}` : ''}`);
   else if (s.crono?.reps) partes.push(`${s.crono.reps} reps`);
   if (s.marcas.length) partes.push(`${s.marcas.length} ${s.marcas.length === 1 ? 'marca' : 'marcas'}`);
@@ -212,51 +321,45 @@ function campoTiempo(prefijo, seg) {
   </div>`;
 }
 
+function nombresEjercicios() {
+  return [...new Set([
+    ...datos.plan.dias.flatMap(d => d.ejercicios.map(e => e.nombre)),
+    ...datos.sesiones.flatMap(s => s.ejercicios.map(e => e.grupo || e.nombre)),
+  ])].sort();
+}
+
 function vistaEditor() {
   const b = borrador;
-  const nombresEj = [...new Set([
-    ...datos.plan.dias.flatMap(d => d.ejercicios.map(e => e.nombre)),
-    ...datos.sesiones.flatMap(s => s.ejercicios.map(e => e.nombre)),
-  ])].sort();
+  if (ejAbierto !== null && b.ejercicios[ejAbierto]) return vistaEjercicio(ejAbierto);
+  ejAbierto = null;
   const nombresCrono = [...new Set(datos.sesiones.map(s => s.crono?.nombre).filter(Boolean))];
   const previos = b.crono?.nombre ? C.cronos(datos.sesiones.filter(s => s.id !== b.id)).find(g => g.clave === C.normal(b.crono.nombre)) : null;
 
-  const tarjetaEj = (e, i) => {
-    const planEj = planEjercicio(b, e.nombre);
-    const ultima = e.nombre ? C.ultimaVez(datos.sesiones, e.nombre, b.id) : null;
-    const tip = C.consejo(ultima, planEj);
-    return `<article class="ejercicio" data-ej="${i}">
-      <div class="ej-cabeza">
-        <input class="ej-nombre" list="lista-ej" data-ej="${i}" data-k="nombre" value="${esc(e.nombre)}" placeholder="Ejercicio" aria-label="Nombre del ejercicio">
-        <button class="x" data-acc="quitar-ej" data-ej="${i}" aria-label="Quitar ejercicio">✕</button>
-      </div>
-      <div class="ej-meta">
-        ${planEj ? `<span>Plan: <b>${planEj.series} × ${esc(planEj.reps)}</b>${planEj.margen ? ` · ${esc(MARGENES[planEj.margen])}` : ''}</span>` : ''}
-        ${ultima ? `<span>${esc(C.fechaMini(ultima.fecha))}: <b>${esc(C.seriesTexto(ultima.series))}</b></span>` : e.nombre ? '<span>Primera vez</span>' : ''}
-        ${tip ? `<span class="consejo ${tip.tipo}">${esc(tip.texto)}</span>` : ''}
-      </div>
-      <div class="series">
-        ${e.series.map((s, j) => `<div class="serie">
-          <span class="n">${j + 1}</span>
-          <label><input type="number" inputmode="decimal" step="0.5" min="0" data-ej="${i}" data-serie="${j}" data-k="peso" value="${esc(s.peso)}" placeholder="${esc(ultima?.pesoMax ?? 'kg')}"><span>kg</span></label>
-          <span class="por">×</span>
-          <label><input type="number" inputmode="numeric" min="0" data-ej="${i}" data-serie="${j}" data-k="reps" value="${esc(s.reps)}" placeholder="${esc(ultima?.series[j]?.reps ?? 'reps')}"><span>reps</span></label>
-          <button class="x" data-acc="quitar-serie" data-ej="${i}" data-serie="${j}" aria-label="Quitar serie">✕</button>
-        </div>`).join('')}
-      </div>
-      <button class="btn chico fantasma" data-acc="serie" data-ej="${i}">+ Serie</button>
-    </article>`;
+  const filaEj = (e, i) => {
+    const total = e.series.length;
+    const hechas = e.series.filter(rondaHecha).length;
+    const estado = total && hechas >= total ? ' hecho' : hechas ? ' curso' : '';
+    return `<li><button class="fila-ej${estado}" data-acc="ej-abrir" data-ej="${i}">
+      <i class="estado-ej" aria-hidden="true"></i>
+      <span class="fe-nombre">${esc(e.nombre || 'Sin nombre')}${e.agarres.length ? `<em>${e.agarres.length} agarres</em>` : ''}</span>
+      <span class="fe-cuenta">${hechas}/${total}</span>
+    </button></li>`;
   };
 
   const c = b.crono;
   const foto = b.fotoNueva || (c?.foto && !b.fotoBorrar ? 'cargar' : null);
+  const conCuenta = b.energia || b.minutos || b.nota;
   return `
     <header class="barra-editor">
       <button class="btn chico fantasma" data-acc="volver">← Volver</button>
       <b>${b.nueva ? 'Nueva sesión' : 'Editar sesión'}</b>
       <button class="btn chico" data-acc="guardar">Guardar</button>
     </header>
-    <section class="form">
+    <button class="ses-datos" data-acc="ses-datos" aria-expanded="${datosAbiertos}">
+      <span><b>${esc(b.titulo || 'Sin título')}</b><small>${esc(C.fechaCorta(b.fecha))} · ${esc(TIPOS[b.tipo].nombre)}</small></span>
+      <em>${datosAbiertos ? 'Listo' : 'Editar'}</em>
+    </button>
+    ${datosAbiertos ? `<section class="form ses-form">
       <div class="dos">
         <label>Fecha<input type="date" data-campo="fecha" value="${esc(b.fecha)}"></label>
         <label>Día del plan<select data-campo="dia">
@@ -268,18 +371,16 @@ function vistaEditor() {
       <div class="chips-tipo" role="radiogroup" aria-label="Tipo">
         ${Object.entries(TIPOS).map(([k, t]) => `<button class="chip-btn${b.tipo === k ? ' activo' : ''}" role="radio" aria-checked="${b.tipo === k}" data-acc="tipo" data-tipo="${k}" style="--c:${t.color}">${esc(t.nombre)}</button>`).join('')}
       </div>
-    </section>
+    </section>` : ''}
 
     <section>
-      <h2>Ejercicios</h2>
-      ${b.ejercicios.map(tarjetaEj).join('')}
-      <button class="btn fantasma ancho" data-acc="ejercicio">+ Ejercicio</button>
-      <datalist id="lista-ej">${nombresEj.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+      ${b.ejercicios.length ? `<ol class="lista-ej">${b.ejercicios.map(filaEj).join('')}</ol>` : ''}
+      <button class="btn fantasma ancho" data-acc="ejercicio">+ Agregar ejercicio</button>
     </section>
 
-    <section>
+    ${c ? `<section>
       <h2>Por tiempo</h2>
-      ${c ? `<div class="crono tarjeta">
+      <div class="crono tarjeta">
         <div class="foto-plan">
           ${foto ? `<button class="miniatura" data-acc="ver-foto" ${foto === 'cargar' ? `data-cargar="${esc(b.id)}"` : ''}>${foto === 'cargar' ? '<span class="cargando-foto">Cargando foto…</span>' : `<img src="${esc(foto)}" alt="Foto del plan">`}</button>
             <div class="fila"><label class="btn chico fantasma">Cambiar foto<input type="file" accept="image/*" data-acc="foto" hidden></label><button class="btn chico fantasma" data-acc="quitar-foto">Quitar</button></div>`
@@ -296,10 +397,10 @@ function vistaEditor() {
           ? `<div class="campo"><span>Tiempo</span>${campoTiempo('crono', c.tiempo)}</div>`
           : `<div class="dos"><label>Time cap (min)<input type="number" inputmode="numeric" data-crono="cap" value="${esc(c.cap ?? '')}"></label><label>Reps hechas<input type="number" inputmode="numeric" data-crono="reps" value="${esc(c.reps ?? '')}"></label></div>`}
         <button class="btn chico fantasma" data-acc="quitar-crono">Quitar esta parte</button>
-      </div>` : '<button class="btn fantasma ancho" data-acc="crono">+ Foto del plan y tiempo</button>'}
-    </section>
+      </div>
+    </section>` : ''}
 
-    <section>
+    ${b.marcas.length ? `<section>
       <h2>Marcas de rendimiento</h2>
       ${b.marcas.map((m, i) => `<div class="marca tarjeta">
         <div class="fila"><select data-marca="${i}" data-k="prueba">${Object.entries(PRUEBAS).map(([k, p]) => `<option value="${k}"${k === m.prueba ? ' selected' : ''}>${esc(p.nombre)}</option>`).join('')}</select>
@@ -307,21 +408,70 @@ function vistaEditor() {
         <div class="fila">${campoTiempo(`marca-${i}`, m.tiempo)}
         ${PRUEBAS[m.prueba]?.peso ? `<label class="peso-marca"><input type="number" inputmode="decimal" data-marca="${i}" data-k="peso" value="${esc(m.peso ?? '')}" placeholder="kg"><span>kg</span></label>` : ''}</div>
       </div>`).join('')}
-      <button class="btn fantasma ancho" data-acc="marca">+ Marca (1 km, SkiErg, trineo…)</button>
-    </section>
+    </section>` : ''}
 
-    <section class="form">
-      <h2>Cómo fue</h2>
-      <div class="campo"><span>Energía</span><div class="energia-sel">
-        ${[1, 2, 3, 4, 5].map(n => `<button class="${b.energia === n ? 'activo' : ''}" data-acc="energia" data-v="${n}" aria-label="Energía ${n}">${n}</button>`).join('')}
-      </div></div>
-      <label>Minutos<input type="number" inputmode="numeric" data-campo="minutos" value="${esc(b.minutos ?? '')}" placeholder="Duración de la sesión"></label>
-      <label>Notas<textarea data-campo="nota" rows="3" placeholder="Cómo te sentiste, qué cambiar la próxima">${esc(b.nota)}</textarea></label>
-    </section>
+    <div class="extras">
+      ${c ? '' : '<button class="btn chico fantasma" data-acc="crono">+ Foto y tiempo</button>'}
+      <button class="btn chico fantasma" data-acc="marca">+ Marca</button>
+    </div>
+
+    <details class="como-fue"${conCuenta ? ' open' : ''}>
+      <summary>Cómo fue <span>energía, minutos y notas</span></summary>
+      <div class="form">
+        <div class="campo"><span>Energía</span><div class="energia-sel">
+          ${[1, 2, 3, 4, 5].map(n => `<button class="${b.energia === n ? 'activo' : ''}" data-acc="energia" data-v="${n}" aria-label="Energía ${n}">${n}</button>`).join('')}
+        </div></div>
+        <label>Minutos<input type="number" inputmode="numeric" data-campo="minutos" value="${esc(b.minutos ?? '')}" placeholder="Duración de la sesión"></label>
+        <label>Notas<textarea data-campo="nota" rows="3" placeholder="Cómo te sentiste, qué cambiar la próxima">${esc(b.nota)}</textarea></label>
+      </div>
+    </details>
     <div class="pie-editor">
       <button class="btn grande" data-acc="guardar">Guardar sesión</button>
       ${b.nueva ? '' : '<button class="btn fantasma peligro" data-acc="borrar">Borrar sesión</button>'}
     </div>`;
+}
+
+// Un ejercicio por pantalla: lo último que hiciste, las series y pasar al siguiente.
+function vistaEjercicio(i) {
+  const b = borrador;
+  const e = b.ejercicios[i];
+  const planEj = planEjercicio(b, e.nombre);
+  const ultima = !e.agarres.length && e.nombre ? C.ultimaVez(datos.sesiones, e.nombre, b.id) : null;
+  const ultimo = i === b.ejercicios.length - 1;
+  const campo = (j, k, que, valor, ph) => `<label><input type="number" inputmode="${que === 'peso' ? 'decimal' : 'numeric'}"${que === 'peso' ? ' step="0.5"' : ''} min="0" data-ej="${i}" data-serie="${j}"${k === null ? '' : ` data-parte="${k}"`} data-k="${que}" value="${esc(valor)}" placeholder="${esc(ph)}"><span>${que === 'peso' ? 'kg' : 'reps'}</span></label>`;
+  const series = e.series.map((x, j) => (e.agarres.length
+    ? `<div class="ronda${rondaHecha(x) ? ' hecha' : ''}">
+        <div class="ronda-cab"><span>Serie ${j + 1}</span><button class="x" data-acc="quitar-serie" data-ej="${i}" data-serie="${j}" aria-label="Quitar serie ${j + 1}">✕</button></div>
+        ${x.partes.map((pt, k) => `<div class="parte"><span class="agarre">${esc(cap(e.agarres[k]))}</span>${campo(j, k, 'peso', pt.peso, k ? x.partes[k - 1].peso : '')}${campo(j, k, 'reps', pt.reps, '')}</div>`).join('')}
+      </div>`
+    : `<div class="serie${rondaHecha(x) ? ' hecha' : ''}">
+        <span class="n">${j + 1}</span>${campo(j, null, 'peso', x.peso, ultima?.pesoMax ?? '')}<span class="por">×</span>${campo(j, null, 'reps', x.reps, ultima?.series[j]?.reps ?? '')}
+        <button class="x" data-acc="quitar-serie" data-ej="${i}" data-serie="${j}" aria-label="Quitar serie ${j + 1}">✕</button>
+      </div>`)).join('');
+  const ult = ultimaTexto(e, b.id);
+  return `
+    <header class="barra-editor">
+      <button class="btn chico fantasma" data-acc="ej-lista">← Ejercicios</button>
+      <b>${i + 1} de ${b.ejercicios.length}</b>
+      <button class="btn chico" data-acc="guardar">Guardar</button>
+    </header>
+    <section class="ej-solo">
+      <input class="ej-nombre" list="lista-ej" data-ej="${i}" data-k="nombre" value="${esc(e.nombre)}" placeholder="Nombre del ejercicio" aria-label="Nombre del ejercicio">
+      <datalist id="lista-ej">${nombresEjercicios().map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+      ${planEj || ult ? `<p class="ej-info">${planEj ? `<b>${planEj.series} × ${esc(planEj.reps || '—')}</b>${planEj.margen ? ` · ${esc(MARGEN_CORTO[planEj.margen])}` : ''}` : ''}${planEj && ult ? '<br>' : ''}${ult ? esc(ult === 'Primera vez' ? ult : `Última ${ult}`) : ''}</p>` : ''}
+      ${tocaSubir(e, planEj, b.id) ? '<p class="ej-subir">Llegaste al tope de reps: toca subir el peso</p>' : ''}
+      <div class="series">${series}</div>
+      <div class="ej-botones">
+        <button class="btn fantasma" data-acc="serie" data-ej="${i}">+ Serie</button>
+        <button class="btn" data-acc="${ultimo ? 'ej-lista' : 'ej-siguiente'}">${ultimo ? 'Listo' : 'Siguiente →'}</button>
+      </div>
+      <details class="ej-opciones"${e.agarres.length ? ' open' : ''}>
+        <summary>Agarres y opciones</summary>
+        <label>Agarres en la misma serie<input data-ej="${i}" data-k="agarres" value="${esc(e.agarres.map(cap).join(', '))}" placeholder="Ej.: abierto, neutro, supino"></label>
+        <p class="sub">Separalos con comas (hasta 4). Cada serie tiene una fila por agarre y cada agarre se sigue por separado en Progreso.</p>
+        <button class="btn chico fantasma peligro" data-acc="quitar-ej" data-ej="${i}">Quitar ejercicio</button>
+      </details>
+    </section>`;
 }
 
 function leerTiempo(prefijo) {
@@ -343,8 +493,8 @@ function alEscribir(ev) {
       b.dia = el.value || null;
       const d = planDia(b.dia);
       // Si la sesión todavía está vacía, elegir un día del plan la completa.
-      if (d && !b.ejercicios.some(e => e.series.some(s => s.reps !== ''))) {
-        b.ejercicios = d.ejercicios.map(e => ejercicioNuevo(e.nombre, e));
+      if (d && !b.ejercicios.some(tieneReps)) {
+        b.ejercicios = d.ejercicios.map(desdePlan);
         b.tipo = d.tipo;
         if (!b.titulo || datos.plan.dias.some(x => x.nombre === b.titulo)) b.titulo = d.nombre;
         if (!d.ejercicios.length && !b.crono) b.crono = sesionNueva({ crono: true }).crono;
@@ -354,12 +504,55 @@ function alEscribir(ev) {
       return;
     } else b[k] = el.value;
   } else if (el.dataset.ej !== undefined && el.dataset.k) {
-    const e = b.ejercicios[Number(el.dataset.ej)];
+    const i = Number(el.dataset.ej);
+    const e = b.ejercicios[i];
     if (el.dataset.k === 'nombre') {
       e.nombre = el.value;
-      if (ev.type === 'change') { guardarBorrador(); redibujarEditor(); return; }
+      if (ev.type === 'change') {
+        // Un ejercicio todavía vacío se completa con el plan o con la última vez (pesos y agarres).
+        const nombre = e.nombre.trim();
+        if (nombre && !tieneReps(e)) {
+          const planEj = planEjercicio(b, nombre);
+          b.ejercicios[i] = ejercicioNuevo(nombre, planEj, planEj?.agarres?.length ? planEj.agarres : agarresPrevios(nombre));
+        }
+        guardarBorrador(); redibujarEditor(); return;
+      }
+    } else if (el.dataset.k === 'agarres') {
+      if (ev.type !== 'change') return;
+      cambiarAgarres(e, sanearAgarres(el.value.split(',')));
+      guardarBorrador(); redibujarEditor(); return;
     } else {
-      e.series[Number(el.dataset.serie)][el.dataset.k] = el.value === '' ? '' : Number(el.value);
+      const j = Number(el.dataset.serie);
+      const que = el.dataset.k;
+      const parte = el.dataset.parte;
+      const filas = parte === undefined ? e.series : e.series[j].partes;
+      const desde = parte === undefined ? j : Number(parte);
+      const antes = filas[desde][que];
+      const valor = el.value === '' ? '' : Number(el.value);
+      filas[desde][que] = valor;
+      // Cambiar el peso lo copia a las filas de abajo que tenían el mismo peso: en una serie normal, a las
+      // series siguientes; con agarres, a los agarres de abajo y, en cada uno, a las series siguientes.
+      if (que === 'peso' && ev.type === 'input') {
+        const mostrar = (r, k, v) => {
+          const otro = vista.querySelector(k === null
+            ? `[data-ej="${i}"][data-serie="${r}"][data-k="peso"]`
+            : `[data-ej="${i}"][data-serie="${r}"][data-parte="${k}"][data-k="peso"]`);
+          if (otro) otro.value = v;
+        };
+        const igual = x => String(x.peso) === String(antes);
+        if (parte === undefined) {
+          for (let r = j + 1; r < e.series.length && igual(e.series[r]); r++) { e.series[r].peso = valor; mostrar(r, null, valor); }
+        } else {
+          const columnas = [desde];
+          for (let k = desde + 1; k < filas.length && igual(filas[k]); k++) { filas[k].peso = valor; mostrar(j, k, valor); columnas.push(k); }
+          for (const k of columnas) {
+            for (let r = j + 1; r < e.series.length && e.series[r].partes[k] && igual(e.series[r].partes[k]); r++) {
+              e.series[r].partes[k].peso = valor; mostrar(r, k, valor);
+            }
+          }
+        }
+      }
+      el.closest('.serie, .ronda')?.classList.toggle('hecha', rondaHecha(e.series[j]));
     }
   } else if (el.dataset.crono) {
     const k = el.dataset.crono;
@@ -394,9 +587,7 @@ function guardarSesion() {
   const b = borrador;
   const limpia = {
     ...b,
-    ejercicios: b.ejercicios
-      .map(e => ({ nombre: e.nombre.trim(), series: e.series.filter(s => s.reps !== '' && s.reps !== null && Number(s.reps) > 0).map(s => ({ peso: Number(s.peso) || 0, reps: Number(s.reps) })) }))
-      .filter(e => e.nombre && e.series.length),
+    ejercicios: deEditor(b.ejercicios),
     marcas: b.marcas.filter(m => m.tiempo),
   };
   if (limpia.crono) {
@@ -534,14 +725,14 @@ function objetivoRango(r) {
   if (r.nivel >= R.RANGOS.length - 1) return null;
   const meta = r.umbrales[r.nivel] * datos.perfil.pesoCorporal;
   const reps = Math.min(r.serie.reps, 20);
-  return { reps: r.serie.reps, peso: Math.ceil((meta / (1 + reps / 30) / R.factorPeso(r.nombre)) * 2) / 2 };
+  return { reps: r.serie.reps, peso: Math.ceil((meta / (1 + reps / 30) / R.factorPeso(r.base || r.nombre)) * 2) / 2 };
 }
 
 function tarjetaRango(r) {
   const rg = R.RANGOS[r.nivel];
   const sig = R.RANGOS[r.nivel + 1];
   const obj = objetivoRango(r);
-  const porMano = R.factorPeso(r.nombre) > 1;
+  const porMano = R.factorPeso(r.base || r.nombre) > 1;
   return `<section class="tarjeta rango-card" id="rango-card" style="--r:${rg.color}">
     <div class="rc-arriba">
       ${insignia(r.nivel, 64)}
@@ -870,7 +1061,7 @@ function tarjetaDia(d) {
       <button class="btn chico fantasma" data-acc="plan-editar" data-id="${esc(d.id)}">Editar</button>
     </header>
     ${d.ejercicios.length ? `<ol class="plan-lista">
-      ${d.ejercicios.map(e => `<li><span>${esc(e.nombre)}</span><div class="pl-dato"><b>${e.series} × ${esc(e.reps || '—')}</b>${e.margen ? `<em class="${e.margen}">${MARGEN_CORTO[e.margen]}</em>` : ''}</div></li>`).join('')}
+      ${d.ejercicios.map(e => `<li><span>${esc(e.nombre)}${e.agarres?.length ? `<small class="pl-agarres">${esc(e.agarres.map(cap).join(' · '))}</small>` : ''}</span><div class="pl-dato"><b>${e.series} × ${esc(e.reps || '—')}</b>${e.margen ? `<em class="${e.margen}">${MARGEN_CORTO[e.margen]}</em>` : ''}</div></li>`).join('')}
     </ol>` : ''}
     ${d.nota ? `<p class="nota-dia">${esc(d.nota)}</p>` : ''}
     <footer>
@@ -884,7 +1075,7 @@ function editorDia() {
   const d = planEdit.dia;
   const nombres = [...new Set([
     ...datos.plan.dias.flatMap(x => x.ejercicios.map(e => e.nombre)),
-    ...datos.sesiones.flatMap(s => s.ejercicios.map(e => e.nombre)),
+    ...datos.sesiones.flatMap(s => s.ejercicios.map(e => e.grupo || e.nombre)),
   ])].sort();
   return `<article class="dia-card editando" id="editor-dia" style="--c:${TIPOS[d.tipo].color}">
     <div class="form">
@@ -910,6 +1101,7 @@ function editorDia() {
         <label>Series<input type="number" inputmode="numeric" min="1" max="20" data-pe="${j}" data-k="series" value="${e.series}"></label>
         <label>Margen<select data-pe="${j}" data-k="margen">${Object.entries(MARGENES).map(([k, n]) => `<option value="${k}"${k === (e.margen || '') ? ' selected' : ''}>${k ? MARGEN_CORTO[k] : '—'}</option>`).join('')}</select></label>
         <label class="pe-reps">Reps<input data-pe="${j}" data-k="reps" value="${esc(e.reps)}" placeholder="8–10, 12 + 3 isométricas…"></label>
+        <label class="pe-reps">Agarres en la misma serie<input data-pe="${j}" data-k="agarres" value="${esc((e.agarres || []).map(cap).join(', '))}" placeholder="Opcional: abierto, neutro, supino"></label>
       </div>
     </div>`).join('')}
     <datalist id="lista-ej-plan">${nombres.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
@@ -931,7 +1123,8 @@ function editarDiaPlan(el) {
     if (k === 'tipo') vista.querySelector('#editor-dia')?.style.setProperty('--c', TIPOS[d.tipo].color);
   } else {
     const e = d.ejercicios[Number(el.dataset.pe)];
-    e[el.dataset.k] = el.dataset.k === 'series' ? Math.max(1, Math.min(20, Number(el.value) || 1)) : el.value;
+    const k = el.dataset.k;
+    e[k] = k === 'series' ? Math.max(1, Math.min(20, Number(el.value) || 1)) : k === 'agarres' ? sanearAgarres(el.value.split(',')) : el.value;
   }
 }
 
@@ -1028,11 +1221,12 @@ function dibujar() {
     if (!borrador || borrador.id !== id) {
       const s = datos.sesiones.find(x => x.id === id);
       if (!s) { vista.innerHTML = '<div class="cargando"><span></span></div>'; return; }
-      borrador = structuredClone(s);
-      borrador.ejercicios.forEach(e => e.series.forEach(x => { x.peso = x.peso || ''; }));
+      borrador = { ...structuredClone(s), ejercicios: aEditor(s.ejercicios) };
       guardarBorrador(false);
     }
     editorMontado = id;
+    ejAbierto = null;
+    datosAbiertos = false;
     vista.innerHTML = vistaEditor();
     cargarFotoEditor();
     window.scrollTo(0, 0);
@@ -1098,19 +1292,28 @@ vista.addEventListener('click', async ev => {
       }
       break;
     case 'tipo': b.tipo = el.dataset.tipo; guardarBorrador(); redibujarEditor(); break;
-    case 'ejercicio': b.ejercicios.push(ejercicioNuevo('', null)); guardarBorrador(); redibujarEditor();
-      vista.querySelectorAll('.ej-nombre').item(b.ejercicios.length - 1)?.focus(); break;
+    case 'ejercicio':
+      b.ejercicios.push(ejercicioNuevo('', null));
+      ejAbierto = b.ejercicios.length - 1;
+      guardarBorrador(); redibujarEditor(); window.scrollTo(0, 0);
+      $('.ej-nombre', vista)?.focus();
+      break;
+    case 'ej-abrir': ejAbierto = Number(el.dataset.ej); redibujarEditor(); window.scrollTo(0, 0); break;
+    case 'ej-siguiente': ejAbierto += 1; redibujarEditor(); window.scrollTo(0, 0); break;
+    case 'ej-lista': ejAbierto = null; redibujarEditor(); window.scrollTo(0, 0); break;
+    case 'ses-datos': datosAbiertos = !datosAbiertos; redibujarEditor(); break;
     case 'quitar-ej': {
       const e = b.ejercicios[Number(el.dataset.ej)];
-      if (!e.series.some(s => s.reps !== '') || confirm(`¿Quitar ${e.nombre || 'este ejercicio'}?`)) {
-        b.ejercicios.splice(Number(el.dataset.ej), 1); guardarBorrador(); redibujarEditor();
+      if (!tieneReps(e) || confirm(`¿Quitar ${e.nombre || 'este ejercicio'}?`)) {
+        b.ejercicios.splice(Number(el.dataset.ej), 1); ejAbierto = null; guardarBorrador(); redibujarEditor(); window.scrollTo(0, 0);
       }
       break;
     }
     case 'serie': {
       const e = b.ejercicios[Number(el.dataset.ej)];
       const ult = e.series.at(-1);
-      e.series.push({ peso: ult?.peso ?? '', reps: '' });
+      if (e.agarres.length) e.series.push({ partes: e.agarres.map((_, k) => ({ peso: ult?.partes[k]?.peso ?? '', reps: '' })) });
+      else e.series.push({ peso: ult?.peso ?? '', reps: '' });
       guardarBorrador(); redibujarEditor(); break;
     }
     case 'quitar-serie': b.ejercicios[Number(el.dataset.ej)].series.splice(Number(el.dataset.serie), 1); guardarBorrador(); redibujarEditor(); break;
@@ -1173,7 +1376,7 @@ vista.addEventListener('click', async ev => {
       $('#editor-dia')?.scrollIntoView({ block: 'start' });
       break;
     case 'pe-agregar':
-      planEdit.dia.ejercicios.push({ nombre: '', series: 3, reps: '10–12', margen: 'fallo' });
+      planEdit.dia.ejercicios.push({ nombre: '', series: 3, reps: '10–12', margen: 'fallo', agarres: [] });
       dibujar();
       vista.querySelectorAll('.pe-nombre').item(planEdit.dia.ejercicios.length - 1)?.focus();
       break;
@@ -1250,7 +1453,7 @@ vista.addEventListener('change', async ev => {
     el.value = '';
     return;
   }
-  if (el.dataset.ej !== undefined && el.dataset.k === 'nombre') { alEscribir(ev); return; }
+  if (el.dataset.ej !== undefined && (el.dataset.k === 'nombre' || el.dataset.k === 'agarres')) { alEscribir(ev); return; }
   if (el.dataset.crono === 'nombre') { alEscribir(ev); return; }
   if (el.dataset.marca !== undefined && el.dataset.k === 'prueba') { alEscribir(ev); return; }
   if (el.dataset.campo === 'dia') alEscribir(ev);

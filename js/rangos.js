@@ -66,13 +66,15 @@ export function rangosEjercicios(sesiones, pesoCorporal, hoy, semanas = 12) {
   for (const s of sesiones) {
     if (s.fecha < desde || s.fecha > hoy) continue;
     for (const e of s.ejercicios) {
-      const umbrales = estandarDe(e.nombre);
+      // Con agarres, el estándar y los músculos salen del ejercicio ("Jalón al pecho"), no del agarre.
+      const base = e.grupo || e.nombre;
+      const umbrales = estandarDe(base);
       if (!umbrales) continue;
       const k = normal(e.nombre);
       for (const serie of e.series) {
         if (!(serie.peso > 0 && serie.reps > 0)) continue;
-        const rm = unoRM(serie.peso * factorPeso(e.nombre), serie.reps);
-        if (rm > (mejores.get(k)?.rm ?? 0)) mejores.set(k, { nombre: e.nombre, rm, serie, fecha: s.fecha, umbrales });
+        const rm = unoRM(serie.peso * factorPeso(base), serie.reps);
+        if (rm > (mejores.get(k)?.rm ?? 0)) mejores.set(k, { nombre: e.nombre, base, rm, serie, fecha: s.fecha, umbrales });
       }
     }
   }
@@ -83,9 +85,9 @@ export function rangosEjercicios(sesiones, pesoCorporal, hoy, semanas = 12) {
     const actual = nivel > 0 ? m.umbrales[nivel - 1] * pesoCorporal : 0;
     return {
       ...m, ratio, nivel,
-      faltan: proximo !== null ? Math.max(0, proximo - m.rm) / factorPeso(m.nombre) : null,
+      faltan: proximo !== null ? Math.max(0, proximo - m.rm) / factorPeso(m.base) : null,
       avance: proximo !== null ? (m.rm - actual) / (proximo - actual) : 1,
-      musculos: Object.entries(musculosDe(m.nombre) || {}).filter(([, f]) => f >= 1).map(([mu]) => mu),
+      musculos: Object.entries(musculosDe(m.base) || {}).filter(([, f]) => f >= 1).map(([mu]) => mu),
     };
   }).sort((a, b) => b.nivel - a.nivel || b.avance - a.avance);
 }

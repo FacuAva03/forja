@@ -1,6 +1,6 @@
 // Service worker: deja abrir la app sin conexión. Los archivos propios van "red primero"
 // (así cada publicación llega al toque) y las librerías de Firebase, "caché primero".
-const CACHE = 'forja-v4';
+const CACHE = 'forja-v5';
 const ARCHIVOS = [
   './', './index.html', './styles.css', './config.js', './manifest.webmanifest',
   './js/app.js', './js/store.js', './js/datos.js', './js/sanear.js', './js/calculos.js', './js/grafico.js', './js/musculos.js', './js/rangos.js', './js/cuerpo.js',

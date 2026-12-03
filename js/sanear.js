@@ -32,7 +32,10 @@ function sanearEjercicio(e) {
   const nombre = texto(e.nombre, 80).trim();
   if (!nombre) return null;
   const series = Array.isArray(e.series) ? e.series.map(sanearSerie).filter(Boolean).slice(0, 20) : [];
-  return { nombre, series };
+  // Con varios agarres en la misma serie, cada agarre se guarda como su propio ejercicio
+  // ("Jalón al pecho · abierto") y `grupo` dice a qué ejercicio pertenece.
+  const grupo = texto(e.grupo, 80).trim();
+  return grupo ? { nombre, grupo, series } : { nombre, series };
 }
 
 function sanearCrono(c) {
@@ -86,10 +89,16 @@ export function sanearPlan(p) {
         series: numero(e?.series, 1, 20) ?? 3,
         reps: texto(e?.reps, 30).trim(),
         margen: Object.hasOwn(MARGENES, e?.margen ?? '') ? (e?.margen ?? '') : '',
+        agarres: sanearAgarres(e?.agarres),
       })).filter(e => e.nombre) : [],
     })),
   };
 }
+
+// Agarres o variantes que se hacen seguidos en una misma serie (ej.: abierto, neutro, supino). Hasta 4.
+export const sanearAgarres = lista => (Array.isArray(lista)
+  ? [...new Set(lista.map(a => texto(a, 30).replace(/·/g, '-').trim()).filter(Boolean))].slice(0, 4)
+  : []);
 
 // Perfil: peso (lo usan los rangos de fuerza), altura en cm y % de grasa.
 export function sanearPerfil(p) {

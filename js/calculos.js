@@ -66,6 +66,25 @@ export function resumenEjercicio(e) {
 
 export const seriesTexto = series => series.map(s => (s.peso > 0 ? `${num(s.peso)}×${s.reps}` : `${s.reps}`)).join(' · ');
 
+// Separador entre el ejercicio y el agarre en el nombre guardado: "Jalón al pecho · abierto".
+export const SEP_AGARRE = ' · ';
+
+// Series que cuenta una sesión por ejercicio. Los agarres de una misma serie cuentan una sola vez
+// (se toma el agarre con más series) y se reconocen por el nombre del ejercicio, no del agarre.
+export function seriesPorEjercicio(s) {
+  const salida = [];
+  const grupos = new Map();
+  for (const e of s.ejercicios) {
+    const series = e.series.filter(x => x.reps > 0).length;
+    if (!e.grupo) { salida.push({ nombre: e.nombre, series }); continue; }
+    const k = normal(e.grupo);
+    if (!grupos.has(k)) { grupos.set(k, { nombre: e.grupo, series: 0 }); salida.push(grupos.get(k)); }
+    grupos.get(k).series = Math.max(grupos.get(k).series, series);
+  }
+  return salida;
+}
+export const seriesDeSesion = s => seriesPorEjercicio(s).reduce((t, e) => t + e.series, 0);
+
 // Historial de cada ejercicio, de la sesión más vieja a la más nueva.
 export function historialEjercicios(sesiones) {
   const mapa = new Map();
@@ -181,7 +200,7 @@ export function semanas(sesiones, n = 12) {
       desde, sesiones: de.length,
       minutos: de.reduce((t, s) => t + (s.minutos || 0), 0),
       energia: conEnergia.length ? conEnergia.reduce((t, s) => t + s.energia, 0) / conEnergia.length : null,
-      series: de.reduce((t, s) => t + s.ejercicios.reduce((u, e) => u + e.series.length, 0), 0),
+      series: de.reduce((t, s) => t + seriesDeSesion(s), 0),
     });
   }
   return lista;
@@ -193,7 +212,7 @@ export function seriesPorMusculo(sesiones, desde, hasta) {
   const dias = (new Date(`${hasta}T00:00`) - new Date(`${desde}T00:00`)) / 864e5 + 1;
   const semanasN = Math.max(1, Math.round(dias / 7));
   const lista = sesiones.filter(s => s.fecha >= desde && s.fecha <= hasta)
-    .flatMap(s => s.ejercicios.map(e => ({ nombre: e.nombre, series: e.series.filter(x => x.reps > 0).length })));
+    .flatMap(seriesPorEjercicio);
   return { ...sumarMusculos(lista, semanasN), semanas: semanasN };
 }
 
